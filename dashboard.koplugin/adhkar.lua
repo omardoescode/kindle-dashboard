@@ -36,6 +36,14 @@ function Adhkar.periods(now, cfg)
     }
 end
 
+-- When the set to remind of changes next: Fajr or Asr.
+function Adhkar.nextChange(now, cfg)
+    local today, _, midnight = PT.day(now, cfg)
+    if now < today.fajr then return today.fajr end
+    if now < today.asr then return today.asr end
+    return PT.day(midnight + 36 * 3600, cfg).fajr
+end
+
 function Adhkar.load()
     local s = open()
     return { morning = s:readSetting("morning"), evening = s:readSetting("evening") }, s

@@ -433,10 +433,18 @@ function Home.schedule()
     UIManager:scheduleIn(60 - os.time() % 60 + 1, tick)
 end
 
+-- After the unlock, or when the clock was set: the timer above stops while the lock screen is up.
+function Home.wake()
+    if not SUI.active(Home.screen) then return end
+    Home.schedule()
+    update()
+end
+
 Home.modules = MODULES
 Home.focusRunning = function() return focus_data().state.started ~= nil end
 Home.adhkarDue = function() return MODULES[4].due(os.time()) ~= nil end
 Home.adhkarSet = function() return MODULES[4].due(os.time()) end
+Home.nextAzkarChange = function(now) return Adhkar.nextChange(now, Home.cfg()) end
 Home.focusLabel = function()
     local s = focus_data().state
     if not s.started then return "Focus" end

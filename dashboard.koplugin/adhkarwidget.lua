@@ -19,6 +19,7 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 
 local Adhkar = require("adhkar")
+local AdhkarScreen = require("adhkarscreen")
 local SUI = require("suiadapter")
 
 local Screen = Device.screen
@@ -53,7 +54,18 @@ local function arabic(s, font, size, width, opts)
     }
 end
 
+-- The adhkar screen is always portrait. Only the screen turns: what is below keeps its layout for the way back.
+function AdhkarWidget:turnPortrait()
+    local mode = Screen:getRotationMode()
+    local portrait = AdhkarScreen.portrait(mode)
+    if not portrait then return end
+    self.rotation_before = mode
+    Screen:setRotationMode(portrait)
+    SUI.resized()
+end
+
 function AdhkarWidget:init()
+    self:turnPortrait()
     self.dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
     self.progress = Adhkar.load()
     -- Simple UI wraps self[1] with its bars when it shows this widget, so builds replace only the body.
@@ -122,7 +134,7 @@ function AdhkarWidget:build()
         HorizontalSpan:new{ width = gap },
         btn("Reset", function() self:act(Adhkar.reset) end, not st.done),
         HorizontalSpan:new{ width = gap },
-        btn("Close", function() UIManager:close(self) end, true),
+        btn("Close", function() self:onClose() end, true),
     }
 
     local count_h = Screen:scaleBySize(124)
@@ -271,10 +283,67 @@ function AdhkarWidget:onResume()
     UIManager:setDirty(self, "ui")
 end
 
+local function bookOpen()
+    local RUI = package.loaded["apps/reader/readerui"]
+    return RUI and RUI.instance ~= nil
+end
+
+-- Simple UI calls this when a tab was tapped, KOReader when it exits (keep_screensaver).
+function AdhkarWidget:onClose(arg)
+    local home = AdhkarScreen.goesHome{
+        book = bookOpen(),
+        tab = self._navbar_closing_intentionally,
+        exiting = arg and arg.keep_screensaver or UIManager._exit_code ~= nil,
+        asleep = Device.screen_saver_mode,
+    }
+    -- leaveBook closes this screen through closeForHome.
+    if not (home and SUI.leaveBook()) then UIManager:close(self) end
+    return true
+end
+
+-- Closes every open adhkar screen: the book below closes next, and Home or the Library shows.
+function AdhkarWidget.closeForHome()
+    if not bookOpen() then return end
+    local open = {}
+    for _, win in ipairs(UIManager._window_stack or {}) do
+        if win.widget and win.widget.name == "dashboard_adhkar" then table.insert(open, win.widget) end
+    end
+    for _, widget in ipairs(open) do
+        widget.leaves_book = true
+        -- Simple UI's flag for "do not bring back the screen below".
+        widget._navbar_closing_intentionally = true
+        UIManager:close(widget)
+    end
+end
+
+-- A menu above this screen can turn the Kindle to landscape: turn it back, and keep that mode for the way back.
+function AdhkarWidget:paintTo(bb, x, y)
+    InputContainer.paintTo(self, bb, x, y)
+    if not AdhkarScreen.portrait(Screen:getRotationMode()) then return end
+    UIManager:nextTick(function()
+        if self.closed then return end
+        self:turnPortrait()
+        UIManager:setDirty(self, "full")
+    end)
+end
+
 function AdhkarWidget:onCloseWidget()
+    self.closed = true
     self:save()
+    local mode = AdhkarScreen.rotationAfter{
+        current = Screen:getRotationMode(),
+        before = self.rotation_before,
+        leaves_book = self.leaves_book,
+        locked = G_reader_settings:isTrue("lock_rotation"),
+        home = G_reader_settings:readSetting("fm_rotation_mode"),
+    }
+    if mode then
+        Screen:setRotationMode(mode)
+        SUI.resized()
+        SUI.relayout(self)
+    end
     if self.on_close then self.on_close() end
-    UIManager:setDirty(nil, "ui")
+    UIManager:setDirty(nil, mode and "full" or "ui")
 end
 
 return AdhkarWidget

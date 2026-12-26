@@ -32,11 +32,12 @@ Simple UI is the start screen and the screen after a book closes (Simple UI sett
 - **History**: newest first. Tap a session to change its label, date, start or end, or to delete it. **+ Add past session** adds one by hand. An end time before the start time is on the next day. Times in the future or more than 12 months ago are rejected. Sessions older than 12 months (day totals) cannot be edited.
 - **Idle view**: while the stopwatch runs and nobody touches it for `focus_idle_seconds`, it shows the label, the running time (h:mm:ss) and the weekly goal left, turned 90° clockwise. Only the time area is redrawn each second. A touch goes back to the stopwatch and does nothing else. While it runs, the stopwatch keeps the Kindle awake (KOReader auto-suspend paused, powerd `preventScreenSaver`); the power button still sleeps it.
 - **Session labels and weekly goals**: Start asks for a label (default: Work, Uni Study, Research Work, Personal Study; the last used label is first). The stopwatch shows one row per label with the time done this week (from Monday) and the time left to its weekly goal, or "Goal met". Tap **Labels** (when the stopwatch is not running) to add, rename or remove a label and to set its goal in hours. A removed label leaves the Start list only: its past sessions keep their label and still count.
-- **Anqa lock screen** while the device sleeps, unlocked with a swipe up. It is drawn at each sleep from KOReader's reading statistics: party (a book finished today), sad (no reading today), cheer (a 7-day streak or more), heart (daily goal met) or sleepy (always from 11 PM to 5 AM), with one line about today in Geist Pixel (Simple UI's pixel font, at a size that keeps its pixels sharp). Below 10% battery (not charging) Anqa says "Charge me" there and on Home, and Simple UI's top bar turns black. While adhkar are due, Anqa says "Don't forget your morning azkar" (or evening) in a pixel speech bubble. Anqa wears a scarf at 5 books finished this year, glasses at 10, and a crown while the reading streak is 30 days or more.
+- **Anqa lock screen** while the device sleeps, unlocked with a swipe up. It is drawn at each sleep from KOReader's reading statistics, and again when its content changed: the Kindle wakes itself at each full hour and at Fajr and Asr (powerd `rtcWakeup`, no Wi-Fi, no light), and also when you wake it. Moods: party (a book finished today), sad (no reading today), cheer (a 7-day streak or more), heart (daily goal met) or sleepy (always from 11 PM to 5 AM), with one line about today in Geist Pixel (Simple UI's pixel font, at a size that keeps its pixels sharp). Below 10% battery (not charging) Anqa says "Charge me" there and on Home, and Simple UI's top bar turns black. While adhkar are due, Anqa says "Don't forget your morning azkar" (or evening) in a pixel speech bubble. Anqa wears a scarf at 5 books finished this year, glasses at 10, and a crown while the reading streak is 30 days or more.
 
 - **Home critter lines**: Simple UI's critter on Home also says, from KOReader's reading statistics, the week's reading time and pages on Fridays (week from Saturday), with the best day and the change from last week, when you will finish the current book at your pace of the last 7 days, and "Time to sleep" after `bedtime`.
 
 - **Bottom bar marks**: the Focus tab shows the running time (h:mm) and a dot while focus runs and the tab of a Custom Screen with the Adhkar reminder module shows a dot while adhkar are due. They are checked each minute.
+- **Clock**: Simple UI's top bar clock and the Home clock start again after each unlock (Simple UI stops them on the lock screen). The system clock is set from `pool.ntp.org` in a child process, at start and then every 4 hours, only when Wi-Fi is already connected (a failed try: again after 5 minutes).
 - **Arabic books** turn pages right-to-left automatically.
 - **Bluetooth** (Settings tab → Bluetooth, after Network): turn Bluetooth on or off, scan, pair, connect, disconnect, and forget (hold) devices, through Amazon's `com.lab126.btfd` over lipc. No Amazon UI needed. Works with [KinAMP](https://github.com/kbarni/KinAMP) for music while reading.
 - **Highlight recall** (Settings tab → Highlight recall, after Bluetooth): shows one random highlight, note or snip from the books in your history. Next shows another, Open opens the book at it, Close goes back. Long highlights scroll; Arabic text is right-to-left.
@@ -49,12 +50,14 @@ Morning and evening adhkar (أذكار الصباح والمساء) from Hisn al
 
 - **Open**: tap the Adhkar reminder module, the `dash_adhkar_open` quick action, or **Adhkar** in the tools (wrench) menu.
 - **Default set** by the plugin's prayer times: morning from Fajr to Asr, evening from Asr to the next Fajr. **Morning** / **Evening** at the top opens the other set.
+- **Always portrait**: in landscape the screen turns upright for the adhkar and turns back on Close.
+- **Close** goes back to the screen it was opened from. With a book open below (azkar bubble on the lock screen, tools menu), it closes the book and shows Home. A tap on a bottom-bar tab goes to that tab.
 - **One dhikr per screen**: the Arabic text (its size goes down until it fits; if it still does not fit, swipe up and down), the virtue (فضل) when Hisn al-Muslim gives one, and the hadith reference. The big number is the count left.
 - **Tap** anywhere on the text or the number to count one. At 0 the next dhikr shows. **Back**: previous dhikr. **Skip**: next dhikr. **Reset**: count the current dhikr again from the start. **Close**.
 - **Progress** is saved in `koreader/settings/dashboard_adhkar.lua` (`morning`, `evening`: `key` = start date of the period, `index`, `left`, `done`). Reopen to continue. Morning progress starts again at each Fajr, evening progress at each Asr.
 - **Reminder**: from Fajr until the morning set is done (or until Asr), the reminder module shows "أذكار الصباح". From Asr until the evening set is done (or until the next Fajr), it shows "أذكار المساء". Other times it is not shown.
 
-Test: `TZ=America/Chicago luajit test/adhkar_test.lua`
+Tests: `test/adhkar_test.lua`, `test/adhkarscreen_test.lua` (see [Tests](#tests))
 
 ## How it runs
 
@@ -115,7 +118,7 @@ The daily goal of the lock screen is `dashboard_daily_goal_minutes` in `koreader
 
 ```sh
 lua5.4 test/verify.lua <lat> <lon> <method> <y> <m> <d> <utc offset>
-luajit test/focusstore_test.lua
+for t in adhkar adhkarscreen clocksync focusstore lockstate; do TZ=America/Chicago luajit test/${t}_test.lua; done
 ```
 
 ## Credits

@@ -3,8 +3,7 @@ local json = require("json")
 local ltn12 = require("ltn12")
 local socket = require("socket")
 local socketutil = require("socketutil")
-local UIManager = require("ui/uimanager")
-local ffiutil = require("ffi/util")
+local background = require("background")
 
 local M = {}
 
@@ -59,31 +58,10 @@ end
 
 -- The request runs in a child process so a slow network never freezes taps.
 function M.fetch_async(lat, lon, unit, cb)
-    local pid, fd = ffiutil.runInSubProcess(function(_, child_fd)
-        local ok, body, err = pcall(fetch_body, lat, lon, unit)
-        if not ok then body, err = nil, body end
-        ffiutil.writeToFD(child_fd, body or ("\0" .. tostring(err)), true)
-    end, true)
-    if not pid then return cb(nil, "no subprocess") end
-    local started = os.time()
-    local function check()
-        if ffiutil.isSubProcessDone(pid) or ffiutil.getNonBlockingReadSize(fd) > 0 then
-            local out = ffiutil.readAllFromFD(fd) or ""
-            ffiutil.isSubProcessDone(pid, true)
-            if out:sub(1, 1) == "\0" then return cb(nil, out:sub(2)) end
-            return cb(parse(out))
-        end
-        if os.time() - started > 45 then
-            ffiutil.terminateSubProcess(pid)
-            local function collect()
-                if ffiutil.isSubProcessDone(pid) then ffiutil.readAllFromFD(fd) else UIManager:scheduleIn(1, collect) end
-            end
-            UIManager:scheduleIn(1, collect)
-            return cb(nil, "timeout")
-        end
-        UIManager:scheduleIn(0.5, check)
-    end
-    UIManager:scheduleIn(0.5, check)
+    background(function() return fetch_body(lat, lon, unit) end, function(body, err)
+        if not body then return cb(nil, err) end
+        return cb(parse(body))
+    end)
 end
 
 local function clock(epoch, h12)

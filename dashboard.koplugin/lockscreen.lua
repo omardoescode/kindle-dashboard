@@ -8,6 +8,8 @@ local TextWidget = require("ui/widget/textwidget")
 local logger = require("logger")
 local time = require("ui/time")
 
+local LockState = require("lockstate")
+
 local Screen = Device.screen
 local Lock = {}
 
@@ -207,20 +209,26 @@ local function refresh()
     local ok, mood, line, acc = pcall(Lock.state)
     if ok then
         local okSet, set = pcall(Lock.adhkarSet or function() end)
-        cached = { mood = mood, line = line, accessories = acc, adhkar = okSet and type(set) == "string" and set or nil }
+        cached = { mood = mood, line = line, accessories = acc, adhkar = okSet and type(set) == "string" and set or nil,
+            read_at = os.time() }
     else
         logger.warn("dashboard: lock state failed", mood)
     end
 end
 
-function Lock.render()
-    local w, h = Screen:getWidth(), Screen:getHeight()
+-- The next Fajr or Asr; main.lua gives the real function.
+function Lock.nextAzkarChange(now) return now + 86400 end
+
+local function content()
     if not cached then refresh() end
-    local mood, line = cached.mood, cached.line
-    -- Anqa sleeps from 11 PM to 5 AM, whatever the day was.
-    local hour = os.date("*t").hour
-    local night = hour >= 23 or hour < 5
-    if night then mood = "sleepy" end
+    return LockState.content(cached, os.date("*t").hour, require("lowbattery")())
+end
+
+-- The key of the content on the screen.
+local shown
+
+function Lock.render(c)
+    local w, h = Screen:getWidth(), Screen:getHeight()
     local bb = Blitbuffer.new(w, h, Screen.bb:getType())
     bb:fill(Blitbuffer.COLOR_WHITE)
     local cx = math.floor(w / 2)
@@ -229,10 +237,8 @@ function Lock.render()
     local unit = Screen:scaleBySize(1000) / 1000
     local px = 13 * math.max(2, math.floor(Screen:scaleBySize(26) / 13 + 0.5))
     local face = Font:getFace("GeistPixel-Regular.ttf", (px - 0.5) / unit) or Font:getFace("cfont", 26)
-    local cap = require("lowbattery")()
-    local azkar = cap and "Charge me · " .. cap .. "%"
-        or cached.adhkar and "Don't forget your " .. cached.adhkar .. " azkar"
-    local dark = not cap and azkar ~= nil    local gap, u, pad = Screen:scaleBySize(40), Screen:scaleBySize(3), Screen:scaleBySize(10)
+    local azkar, dark = c.bubble, c.azkar
+    local gap, u, pad = Screen:scaleBySize(40), Screen:scaleBySize(3), Screen:scaleBySize(10)
     local probe = TextWidget:new{ text = "Xg", face = face }
     local line_h = probe:getSize().h
     probe:free()
@@ -240,14 +246,14 @@ function Lock.render()
     -- The whole group is centred above "Swipe up to read"; the critter shrinks when the screen is short.
     local bottom = h - Screen:scaleBySize(90)
     local crown = 0
-    for _, name in ipairs(cached.accessories or {}) do
+    for _, name in ipairs(c.accessories) do
         if name == "crown" then crown = 0.2 end
     end
     local cw = math.floor(math.min(math.min(w, h) * 0.6,
         (bottom - Screen:scaleBySize(40) - gap - text_h) / (0.73 + crown)))
     local group_h = cw * (0.73 + crown) + gap + text_h
     local top = math.floor((bottom - group_h) / 2 + cw * crown)
-    local ch = paintCritter(bb, mood, cx, top, cw, cached.accessories)
+    local ch = paintCritter(bb, c.mood, cx, top, cw, c.accessories)
     local y = top + ch + Screen:scaleBySize(16)
     Lock.bubble = nil
     if azkar then
@@ -255,8 +261,69 @@ function Lock.render()
         y = y + bh
         if dark then Lock.bubble = rect end
     end
-    paintText(bb, line, face, cx, y + (azkar and Screen:scaleBySize(16) or gap - Screen:scaleBySize(16)))
+    paintText(bb, c.line, face, cx, y + (azkar and Screen:scaleBySize(16) or gap - Screen:scaleBySize(16)))
     return bb
+end
+
+-- Draws the lock screen again in place, when it is on the screen and its content changed.
+local function redraw()
+    local Screensaver = require("ui/screensaver")
+    local widget = Screensaver.screensaver_widget
+    local frame = widget and widget[1]
+    local old = frame and frame[1]
+    if not (Device.screen_saver_mode and Screensaver.dashboard_drawn and old and old.image) then return end
+    local c = content()
+    if c.key == shown then return end
+    local bb = Lock.render(c)
+    frame[1] = require("ui/widget/imagewidget"):new{ image = bb, image_disposable = true,
+        width = Screen:getWidth(), height = Screen:getHeight() }
+    old:free()
+    Screensaver.image = bb
+    shown = c.key
+    logger.info("dashboard: lock screen redrawn")
+    local UIManager = require("ui/uimanager")
+    UIManager:setDirty(widget, "full")
+    UIManager:forceRePaint()
+    -- The "Swipe up to read" hint is painted on the screen, not a widget.
+    local lock = Screensaver.screensaver_lock_widget
+    if lock and lock.is_infomessage_visible then lock:showWaitForGestureMessage() end
+end
+
+-- only_stale: read again only when an hour or an azkar change passed since the last read.
+function Lock.update(only_stale)
+    if not Device.screen_saver_mode then return end
+    if not (only_stale and cached
+            and not LockState.stale(cached.read_at, os.time(), Lock.nextAzkarChange(cached.read_at))) then
+        refresh()
+    end
+    local ok, err = pcall(redraw)
+    if not ok then logger.warn("dashboard: lock redraw failed", err) end
+end
+
+-- KOReader removes the first task of its queue after this returns, so the queue must not change in here.
+local function onAlarm()
+    logger.info("dashboard: woke up to update the lock screen")
+    require("ui/uimanager"):nextTick(Lock.update)
+end
+
+-- powerd takes a wake-up alarm only in its last state before sleep, so each sleep sets the next one here.
+-- This also covers a missed alarm, a repeated Suspend and a KOReader that started during sleep.
+local function installAlarm()
+    local powerd, mgr = Device.powerd, Device.wakeup_mgr
+    if not (Device:isKindle() and mgr and mgr._task_queue and powerd and powerd.readyToSuspend) then return end
+    local orig = powerd.readyToSuspend
+    powerd.readyToSuspend = function(self, ...)
+        if Device.screen_saver_mode then
+            local now = os.time()
+            local ok, err = pcall(LockState.arm, mgr, now, Lock.nextAzkarChange(now), onAlarm)
+            if not ok then logger.warn("dashboard: wake-up alarm failed", err) end
+        end
+        -- For an alarm in the past KOReader only drops it; the next call sets the one after it.
+        local alarm = mgr:getWakeupAlarmEpoch()
+        if alarm and alarm <= os.time() then orig(self, ...) end
+        orig(self, ...)
+        Lock.update(true)
+    end
 end
 
 -- KOReader shows a random image from the lock screen folder; show Anqa instead.
@@ -276,19 +343,33 @@ function Lock.install()
         orig_setup(self, event, ...)
         if event or self.screensaver_type ~= "random_image" then return end
         local start = time.now()
-        local ok, bb = pcall(Lock.render)
+        local ok, bb, key = pcall(function()
+            local c = content()
+            return Lock.render(c), c.key
+        end)
         if ok and bb then
             self.image = bb
+            shown = key
             self.dashboard_drawn = true
             logger.info("dashboard: lock screen drawn in", time.to_ms(time.since(start)), "ms")
         else
             logger.warn("dashboard: lock screen failed", bb)
         end
     end
+    -- KOReader's Resume event comes while the lock screen is still up; this runs when it is gone.
     local UIManager = require("ui/uimanager")
+    local orig_cleanup = Screensaver.cleanup
+    Screensaver.cleanup = function(self, ...)
+        orig_cleanup(self, ...)
+        if Device.wakeup_mgr then pcall(LockState.disarm, Device.wakeup_mgr, onAlarm) end
+        if Lock.onUnlock then UIManager:nextTick(Lock.onUnlock) end
+    end
+    installAlarm()
     local function tick()
         local start = time.now()
         refresh()
+        local ok, err = pcall(redraw)
+        if not ok then logger.warn("dashboard: lock redraw failed", err) end
         logger.dbg("dashboard: lock state in", time.to_ms(time.since(start)), "ms")
         UIManager:scheduleIn(REFRESH, tick)
     end

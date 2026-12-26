@@ -169,6 +169,95 @@ function SUI.syncBars(repaint)
     end
 end
 
+-- Simple UI stops its clocks while the lock screen is up. KOReader's Resume event comes before the unlock,
+-- so Simple UI does not start them again. These two run after the unlock.
+function SUI.refreshTopbar(only_stopped)
+    local Core = package.loaded["infra/sui_core"]
+    local Topbar = package.loaded["screens/sui_topbar"]
+    if not (Core and Topbar) then return end
+    local ok, plugin = call("getLivePlugin", Core.getLivePlugin)
+    if not ok or not plugin or only_stopped and plugin._topbar_timer then return end
+    call("Topbar.refresh", Topbar.refresh, plugin)
+end
+
+local function liveScreens()
+    local Engine = package.loaded["engines/sui_screen_engine"]
+    if not Engine then return {} end
+    local screens = {}
+    local ok, ids = call("liveScreenIds", Engine.liveScreenIds)
+    for _, id in ipairs(ok and ids or {}) do
+        local got, screen = call("getInstance", Engine.getInstance, id)
+        if got and screen then screens[id] = screen end
+    end
+    return screens, Engine
+end
+
+function SUI.wake()
+    for _, screen in pairs(liveScreens()) do call("ScreenWidget:onResume", screen.onResume, screen) end
+    SUI.refreshTopbar()
+end
+
+-- Simple UI keeps the sizes of its bars until a rotation event; the adhkar screen turns without one.
+function SUI.resized()
+    local Core = package.loaded["infra/sui_core"]
+    if Core then call("invalidateDimCache", Core.invalidateDimCache) end
+end
+
+-- Lays out again what is below the widget "except": its bars may be built for the other rotation.
+-- A Home kept under a book does this by itself when it comes back.
+function SUI.relayout(except)
+    local Core = package.loaded["infra/sui_core"]
+    local Topbar = package.loaded["screens/sui_topbar"]
+    local Bottombar = package.loaded["screens/sui_bottombar"]
+    if not (Core and Topbar and Bottombar) then return end
+    for _, win in ipairs(require("ui/uimanager")._window_stack or {}) do
+        local w = win.widget
+        if w and w ~= except and w.name ~= "homescreen" and w._navbar_container then
+            if w._navbar_topbar then
+                local ok, bar = call("Topbar.buildTopbarWidget", Topbar.buildTopbarWidget)
+                if ok and bar then call("replaceTopbar", Core.replaceTopbar, w, bar) end
+            end
+            local state = w._navbar_bar and w._navbar_bar._tab_state
+            if state and w._navbar_tabs then
+                local ok, bar = call("Bottombar.buildBarWidget", Bottombar.buildBarWidget, state.active, w._navbar_tabs)
+                if ok and bar then call("Bottombar.replaceBar", Bottombar.replaceBar, w, bar, w._navbar_tabs) end
+            end
+        end
+    end
+    local screens, Engine = liveScreens()
+    for id, screen in pairs(screens) do
+        if not screen._parked then call("rebuildLayoutFor", Engine.rebuildLayoutFor, id) end
+    end
+end
+
+-- Closes the open book and shows Home, the way Simple UI's own Home button does. True when it started.
+function SUI.leaveBook()
+    local Core = package.loaded["infra/sui_core"]
+    local Patches = package.loaded["infra/sui_patches"]
+    local ok, plugin = call("getLivePlugin", Core and Core.getLivePlugin)
+    if not ok or not plugin then return false end
+    return (call("closeReaderToHomescreen", Patches and Patches.closeReaderToHomescreen, plugin, false)) == true
+end
+
+-- Runs fn before Simple UI closes a book to go to Home or the Library.
+function SUI.beforeLeaveBook(fn)
+    local Patches = load("infra/sui_patches")
+    if not Patches or Patches.dashboard_leave then return end
+    Patches.dashboard_leave = true
+    for _, name in ipairs({ "closeReaderToHomescreen", "closeReaderToLibrary" }) do
+        local orig = Patches[name]
+        if type(orig) == "function" then
+            Patches[name] = function(...)
+                local ok, err = pcall(fn)
+                if not ok then logger.warn("dashboard: before leaving the book", err) end
+                return orig(...)
+            end
+        else
+            logger.warn("dashboard: Simple UI API changed, missing", name)
+        end
+    end
+end
+
 -- Our lines for Simple UI's Home critter: lines() returns { id, text, sub, mood } tables. They come up now
 -- and then among Simple UI's own phrases.
 function SUI.critterLines(lines)

@@ -8,7 +8,9 @@ local PluginShare = require("pluginshare")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local _ = require("gettext")
 
+local AdhkarWidget = require("adhkarwidget")
 local BluetoothWidget = require("bluetoothwidget")
+local ClockSync = require("clocksync")
 local Home = require("homemodules")
 local StopwatchWidget = require("stopwatchwidget")
 local SUI = require("suiadapter")
@@ -100,6 +102,20 @@ if not ScreenSaverLockWidget.dashboard_swipe then
             require("ui/uimanager"):nextTick(function() Home.openAdhkar(set) end)
         end
         return true
+    end
+    -- Woken with the power button: hint first, then the lock screen as it is now. Asleep again without a
+    -- swipe: the image must not be an old one.
+    local orig_resume = ScreenSaverLockWidget.onResume
+    ScreenSaverLockWidget.onResume = function(self, ...)
+        local ret = orig_resume(self, ...)
+        require("ui/uimanager"):nextTick(Lock.update)
+        return ret
+    end
+    local orig_suspend = ScreenSaverLockWidget.onSuspend
+    ScreenSaverLockWidget.onSuspend = function(self, ...)
+        local ret = orig_suspend(self, ...)
+        Lock.update(true)
+        return ret
     end
     ScreenSaverLockWidget.onDashboardSwipeUp = function(self, arg, ges)
         if ges.direction == "north" then return self:onClose() end
@@ -230,28 +246,42 @@ function Dashboard:init()
     Stats.bedtime = Home.cfg().bedtime
     SUI.critterLines(Stats.lines)
     SUI.topbarAlarm(require("lowbattery"))
+    SUI.beforeLeaveBook(AdhkarWidget.closeForHome)
     Lock.adhkarSet = Home.adhkarSet
+    Lock.nextAzkarChange = Home.nextAzkarChange
     if not PluginShare.dashboard_started then
         PluginShare.dashboard_started = true
         StopwatchWidget.keep_awake(false)
         -- The tab marks change with the time (focus time, adhkar, streak), on every screen with a bar.
         local UIManager = require("ui/uimanager")
-        local function bars()
+        local bars
+        local function clocks()
+            SUI.wake()
+            Home.wake()
+            UIManager:unschedule(bars)
+            bars()
+        end
+        bars = function()
             if not Device.screen_saver_mode then
                 local ok, err = pcall(SUI.syncBars, true)
                 if not ok then require("logger").warn("dashboard: bar marks failed", err) end
+                SUI.refreshTopbar(true)
+                if Device:isKindle() then ClockSync.check(clocks) end
             end
             UIManager:scheduleIn(60 - os.time() % 60 + 2, bars)
         end
         UIManager:scheduleIn(10, bars)
+        Lock.onUnlock = clocks
         -- A KOReader started while the Kindle is in its sleep state gets no goingToScreenSaver event, so it
         -- shows Home until the Kindle suspends with it on the screen, and the screen seems frozen.
         if Device:isKindle() and Device.powerd and Device.powerd.getPowerdState then
             UIManager:scheduleIn(2, function()
                 local ok, state = pcall(Device.powerd.getPowerdState, Device.powerd)
-                if ok and state == "screenSaver" and not Device.screen_saver_mode then
+                if ok and (state == "screenSaver" or state == "readyToSuspend") and not Device.screen_saver_mode then
                     require("logger").info("dashboard: started during sleep, showing the lock screen")
                     Device:intoScreenSaver(2)
+                    -- Too late for the event that sets the wake-up alarm.
+                    if state == "readyToSuspend" then Device.powerd:readyToSuspend() end
                 end
             end)
         end

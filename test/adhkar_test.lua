@@ -52,6 +52,13 @@ period("next day 03:00", at(2026, 11, 22, 3), "evening", "2026-11-21", "2026-11-
 period("DST day 01:30", at(2026, 3, 8, 1, 30), "evening", "2026-03-07", "2026-03-07")
 period("DST day 10:00", at(2026, 3, 8, 10), "morning", "2026-03-08", "2026-03-07")
 
+local function change(name, now, want)
+    eq(name, os.date("%Y-%m-%d %H:%M", Adhkar.nextChange(now, cfg)), want)
+end
+change("next change before Fajr: Fajr", at(2026, 11, 21, 3), "2026-11-21 05:53")
+change("next change at Fajr: Asr", t21.fajr, "2026-11-21 14:19")
+change("next change in the evening: Fajr of tomorrow", at(2026, 11, 21, 23, 30), "2026-11-22 05:54")
+
 -- Morning of 2026-11-21: count through the whole set.
 local morning = at(2026, 11, 21, 7)
 local progress = Adhkar.load()
@@ -64,7 +71,7 @@ eq("now dhikr 2", st.index, 2)
 eq("dhikr 2 left (three Quls)", st.left, 3)
 eq("tap 1 of 3 keeps dhikr", Adhkar.count(st, "morning"), false)
 eq("left after one tap", st.left, 2)
-Adhkar.save(progress)
+Adhkar.save(progress, "morning")
 
 progress = Adhkar.load()
 st = Adhkar.state(progress, "morning", "2026-11-21")
@@ -81,7 +88,7 @@ eq("done shows last index", st.index, 23)
 eq("tap when done does nothing", Adhkar.count(st, "morning"), false)
 eq("no reminder when morning done", Adhkar.reminder(morning, cfg, progress), nil)
 eq("evening reminder at Asr", Adhkar.reminder(t21.asr, cfg, progress), "evening")
-Adhkar.save(progress)
+Adhkar.save(progress, "morning")
 eq("saved done flag", Adhkar.load().morning.done, true)
 
 Adhkar.back(st, "morning")
