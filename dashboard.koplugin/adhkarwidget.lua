@@ -250,7 +250,6 @@ function AdhkarWidget:act(fn)
     self:refresh()
 end
 
--- Simple UI closes the widget under its bar this way when another tab is tapped.
 function AdhkarWidget:onCount()
     if self.st.done then return true end
     self.dirty = true

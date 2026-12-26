@@ -69,6 +69,18 @@ KOReader runs **without the Amazon UI** (`koreader.sh --framework_stop`). This f
 - `kindle/mykindle-ssh.conf` and `kindle/mykindle-tailscale.conf`: SSH on localhost, reached over Tailscale (userspace networking, no log upload).
 - `kindle/mykindle-firewall.conf`: loads Amazon's firewall rules. The stock rules file has an unfilled `@@SUBST_…@@` line, so the stock job loads no rules and all ports stay open.
 
+**Hibernation is off** on this Kindle. Amazon's software hibernates after 1 hour of sleep; the wake-up is then slow and shows a "waking up" banner. Without it, sleep uses more battery. `deploy.sh` does not set this:
+
+```sh
+ssh mykindle 'set-dynconf-value hibernate.enabled 0'
+```
+
+It stays after a reboot, but a settings download from Amazon can turn hibernation on again (check: `get-dynconf-value hibernate.enabled`). To undo it, delete the override row; Amazon's default (on) then applies:
+
+```sh
+ssh mykindle "sqlite3 /var/local/appreg.db \"delete from properties where handlerId='dcc' and name='hibernate.enabled'\""
+```
+
 ## Requirements
 
 - A jailbroken Kindle with KOReader, and root SSH as host `mykindle` in your SSH config.
