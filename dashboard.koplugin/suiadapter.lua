@@ -239,22 +239,50 @@ function SUI.leaveBook()
     return (call("closeReaderToHomescreen", Patches and Patches.closeReaderToHomescreen, plugin, false)) == true
 end
 
--- Runs fn before Simple UI closes a book to go to Home or the Library.
-function SUI.beforeLeaveBook(fn)
+-- Runs before() and after() when Simple UI closes a book to go to Home or the Library. Simple UI goes to Home
+-- in the next tick: before() runs just before that and after() when Home is up, so the book never shows.
+function SUI.aroundLeaveBook(before, after)
     local Patches = load("infra/sui_patches")
     if not Patches or Patches.dashboard_leave then return end
     Patches.dashboard_leave = true
-    for _, name in ipairs({ "closeReaderToHomescreen", "closeReaderToLibrary" }) do
-        local orig = Patches[name]
-        if type(orig) == "function" then
-            Patches[name] = function(...)
-                local ok, err = pcall(fn)
-                if not ok then logger.warn("dashboard: before leaving the book", err) end
-                return orig(...)
-            end
-        else
-            logger.warn("dashboard: Simple UI API changed, missing", name)
+    local function guarded(fn)
+        return function()
+            local ok, err = pcall(fn)
+            if not ok then logger.warn("dashboard: leaving the book", err) end
         end
+    end
+    before, after = guarded(before), guarded(after)
+    local home, library = Patches.closeReaderToHomescreen, Patches.closeReaderToLibrary
+    if type(home) ~= "function" or type(library) ~= "function" then
+        logger.warn("dashboard: Simple UI API changed, missing closeReaderToHomescreen or closeReaderToLibrary")
+        return
+    end
+    Patches.closeReaderToHomescreen = function(...)
+        local UIManager = require("ui/uimanager")
+        UIManager:nextTick(before)
+        home(...)
+        UIManager:nextTick(after)
+    end
+    Patches.closeReaderToLibrary = function(...)
+        before()
+        after()
+        return library(...)
+    end
+end
+
+-- After a wake-up Simple UI shows Home on top of what was open. Not while open() is true.
+function SUI.keepAfterWake(open)
+    local Patches = load("infra/sui_patches")
+    if not Patches or Patches.dashboard_keep then return end
+    local orig = Patches.showHSAfterResume
+    if type(orig) ~= "function" then
+        logger.warn("dashboard: Simple UI API changed, missing showHSAfterResume")
+        return
+    end
+    Patches.dashboard_keep = true
+    Patches.showHSAfterResume = function(...)
+        local ok, keep = pcall(open)
+        if not (ok and keep) then return orig(...) end
     end
 end
 

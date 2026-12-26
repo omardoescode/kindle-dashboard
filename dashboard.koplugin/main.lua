@@ -246,7 +246,8 @@ function Dashboard:init()
     Stats.bedtime = Home.cfg().bedtime
     SUI.critterLines(Stats.lines)
     SUI.topbarAlarm(require("lowbattery"))
-    SUI.beforeLeaveBook(AdhkarWidget.closeForHome)
+    SUI.aroundLeaveBook(AdhkarWidget.beforeBookCloses, AdhkarWidget.closeAfterBook)
+    SUI.keepAfterWake(AdhkarWidget.current)
     Lock.adhkarSet = Home.adhkarSet
     Lock.nextAzkarChange = Home.nextAzkarChange
     if not PluginShare.dashboard_started then

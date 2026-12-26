@@ -118,7 +118,7 @@ The daily goal of the lock screen is `dashboard_daily_goal_minutes` in `koreader
 
 ```sh
 lua5.4 test/verify.lua <lat> <lon> <method> <y> <m> <d> <utc offset>
-for t in adhkar adhkarscreen clocksync focusstore lockstate; do TZ=America/Chicago luajit test/${t}_test.lua; done
+for t in adhkar adhkarscreen clocksync focusstore lockstate suiadapter; do TZ=America/Chicago luajit test/${t}_test.lua; done
 ```
 
 ## Credits

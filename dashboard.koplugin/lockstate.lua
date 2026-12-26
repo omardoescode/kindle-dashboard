@@ -31,15 +31,11 @@ function LockState.stale(read_at, now, azkar_change)
     return now < read_at or now >= LockState.boundary(read_at, azkar_change)
 end
 
--- mgr is KOReader's WakeupMgr. One task of ours at a time: sleep can start again without a wake-up.
-function LockState.arm(mgr, now, azkar_change, callback)
-    mgr:removeTasks(nil, callback)
-    mgr:addTask(LockState.alarm(now, azkar_change) - now, callback)
-end
-
-function LockState.disarm(mgr, callback)
-    mgr:removeTasks(nil, callback)
-    if #mgr._task_queue == 0 then mgr:unsetWakeupAlarm() end
+-- Seconds until our wake-up. powerd has one alarm: nil when KOReader's own alarm (a time) comes first.
+function LockState.wakeIn(now, azkar_change, other)
+    local at = LockState.alarm(now, azkar_change)
+    if other and other > now and other <= at then return end
+    return at - now
 end
 
 return LockState

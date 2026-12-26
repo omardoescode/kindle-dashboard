@@ -128,7 +128,14 @@ function Home.openStopwatch()
 end
 
 function Home.openAdhkar(set)
-    UIManager:show(require("adhkarwidget"):new{
+    local AdhkarWidget = require("adhkarwidget")
+    -- Still open from before the sleep: the tap on the lock screen bubble comes here too.
+    local open = AdhkarWidget.current()
+    if open then
+        if set and set ~= open.set then open:switch(set) end
+        return
+    end
+    UIManager:show(AdhkarWidget:new{
         cfg = Home.cfg(),
         set = set,
         on_close = function() UIManager:nextTick(update) end,

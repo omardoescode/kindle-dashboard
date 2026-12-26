@@ -60,8 +60,31 @@ function AdhkarWidget:turnPortrait()
     local portrait = AdhkarScreen.portrait(mode)
     if not portrait then return end
     self.rotation_before = mode
+    local RUI = package.loaded["apps/reader/readerui"]
+    local view = RUI and RUI.instance and RUI.instance.view
+    if view and not G_reader_settings:isTrue("lock_rotation") then
+        if self.release_book then self.release_book() end
+        self.release_book = AdhkarScreen.holdBookRotation(view, mode)
+    end
     Screen:setRotationMode(portrait)
     SUI.resized()
+end
+
+-- Turns to the rotation of what shows next. Returns true when the screen turned.
+function AdhkarWidget:turnBack()
+    local mode = AdhkarScreen.rotationAfter{
+        current = Screen:getRotationMode(),
+        before = self.rotation_before,
+        leaves_book = self.leaves_book,
+        locked = G_reader_settings:isTrue("lock_rotation"),
+        home = G_reader_settings:readSetting("fm_rotation_mode"),
+    }
+    self.rotation_before = nil
+    if not mode then return end
+    Screen:setRotationMode(mode)
+    SUI.resized()
+    SUI.relayout(self)
+    return true
 end
 
 function AdhkarWidget:init()
@@ -228,11 +251,6 @@ function AdhkarWidget:act(fn)
 end
 
 -- Simple UI closes the widget under its bar this way when another tab is tapped.
-function AdhkarWidget:onClose()
-    UIManager:close(self)
-    return true
-end
-
 function AdhkarWidget:onCount()
     if self.st.done then return true end
     self.dirty = true
@@ -296,30 +314,41 @@ function AdhkarWidget:onClose(arg)
         exiting = arg and arg.keep_screensaver or UIManager._exit_code ~= nil,
         asleep = Device.screen_saver_mode,
     }
-    -- leaveBook closes this screen through closeForHome.
+    -- leaveBook closes this screen through closeAfterBook.
     if not (home and SUI.leaveBook()) then UIManager:close(self) end
     return true
 end
 
--- Closes every open adhkar screen: the book below closes next, and Home or the Library shows.
-function AdhkarWidget.closeForHome()
-    if not bookOpen() then return end
-    local open = {}
+-- The open adhkar screen, if any.
+function AdhkarWidget.current()
     for _, win in ipairs(UIManager._window_stack or {}) do
-        if win.widget and win.widget.name == "dashboard_adhkar" then table.insert(open, win.widget) end
+        if win.widget and win.widget.name == "dashboard_adhkar" then return win.widget end
     end
-    for _, widget in ipairs(open) do
-        widget.leaves_book = true
-        -- Simple UI's flag for "do not bring back the screen below".
-        widget._navbar_closing_intentionally = true
-        UIManager:close(widget)
-    end
+end
+
+-- Before Simple UI closes the book below: Home or the Library needs its own rotation.
+function AdhkarWidget.beforeBookCloses()
+    local widget = bookOpen() and AdhkarWidget.current()
+    if not widget then return end
+    widget.leaves_book = true
+    widget:turnBack()
+end
+
+function AdhkarWidget.closeAfterBook()
+    local widget = AdhkarWidget.current()
+    if not (widget and widget.leaves_book) then return end
+    -- Simple UI's flag for "do not bring back the screen below".
+    widget._navbar_closing_intentionally = true
+    UIManager:close(widget)
 end
 
 -- A menu above this screen can turn the Kindle to landscape: turn it back, and keep that mode for the way back.
 function AdhkarWidget:paintTo(bb, x, y)
+    local landscape = AdhkarScreen.portrait(Screen:getRotationMode())
+    -- A landscape Home comes in this tick: do not draw for the wrong rotation.
+    if landscape and self.leaves_book then return end
     InputContainer.paintTo(self, bb, x, y)
-    if not AdhkarScreen.portrait(Screen:getRotationMode()) then return end
+    if not landscape then return end
     UIManager:nextTick(function()
         if self.closed then return end
         self:turnPortrait()
@@ -330,20 +359,11 @@ end
 function AdhkarWidget:onCloseWidget()
     self.closed = true
     self:save()
-    local mode = AdhkarScreen.rotationAfter{
-        current = Screen:getRotationMode(),
-        before = self.rotation_before,
-        leaves_book = self.leaves_book,
-        locked = G_reader_settings:isTrue("lock_rotation"),
-        home = G_reader_settings:readSetting("fm_rotation_mode"),
-    }
-    if mode then
-        Screen:setRotationMode(mode)
-        SUI.resized()
-        SUI.relayout(self)
-    end
+    local turned = not self.leaves_book and self:turnBack()
+    -- A book that closes now still saves its settings.
+    if self.release_book and not self.leaves_book then self.release_book() end
     if self.on_close then self.on_close() end
-    UIManager:setDirty(nil, mode and "full" or "ui")
+    UIManager:setDirty(nil, turned and "full" or "ui")
 end
 
 return AdhkarWidget

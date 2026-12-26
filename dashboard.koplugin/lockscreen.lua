@@ -300,29 +300,31 @@ function Lock.update(only_stale)
     if not ok then logger.warn("dashboard: lock redraw failed", err) end
 end
 
--- KOReader removes the first task of its queue after this returns, so the queue must not change in here.
-local function onAlarm()
-    logger.info("dashboard: woke up to update the lock screen")
-    require("ui/uimanager"):nextTick(Lock.update)
-end
-
 -- powerd takes a wake-up alarm only in its last state before sleep, so each sleep sets the next one here.
 -- This also covers a missed alarm, a repeated Suspend and a KOReader that started during sleep.
+-- KOReader's own alarm queue is not used: it is missing on a Kindle with ads.
 local function installAlarm()
-    local powerd, mgr = Device.powerd, Device.wakeup_mgr
-    if not (Device:isKindle() and mgr and mgr._task_queue and powerd and powerd.readyToSuspend) then return end
-    local orig = powerd.readyToSuspend
+    local powerd = Device.powerd
+    if not (Device:isKindle() and powerd and powerd.readyToSuspend and powerd.wakeupFromSuspend) then return end
+    local orig_ready = powerd.readyToSuspend
     powerd.readyToSuspend = function(self, ...)
-        if Device.screen_saver_mode then
+        orig_ready(self, ...)
+        if not Device.screen_saver_mode then return end
+        local ok, err = pcall(function()
             local now = os.time()
-            local ok, err = pcall(LockState.arm, mgr, now, Lock.nextAzkarChange(now), onAlarm)
-            if not ok then logger.warn("dashboard: wake-up alarm failed", err) end
-        end
-        -- For an alarm in the past KOReader only drops it; the next call sets the one after it.
-        local alarm = mgr:getWakeupAlarmEpoch()
-        if alarm and alarm <= os.time() then orig(self, ...) end
-        orig(self, ...)
+            local other = Device.wakeup_mgr and Device.wakeup_mgr:getWakeupAlarmEpoch()
+            local secs = LockState.wakeIn(now, Lock.nextAzkarChange(now), other)
+            if secs then self:setRtcWakeup(secs) end
+            logger.dbg("dashboard: next lock screen update in", secs or "-", "s")
+        end)
+        if not ok then logger.warn("dashboard: wake-up alarm failed", err) end
         Lock.update(true)
+    end
+    local orig_wakeup = powerd.wakeupFromSuspend
+    powerd.wakeupFromSuspend = function(self, ...)
+        orig_wakeup(self, ...)
+        logger.info("dashboard: woke from sleep")
+        require("ui/uimanager"):scheduleIn(5, Lock.update)
     end
 end
 
@@ -361,7 +363,6 @@ function Lock.install()
     local orig_cleanup = Screensaver.cleanup
     Screensaver.cleanup = function(self, ...)
         orig_cleanup(self, ...)
-        if Device.wakeup_mgr then pcall(LockState.disarm, Device.wakeup_mgr, onAlarm) end
         if Lock.onUnlock then UIManager:nextTick(Lock.onUnlock) end
     end
     installAlarm()

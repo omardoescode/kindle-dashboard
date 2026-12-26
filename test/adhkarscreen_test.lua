@@ -31,5 +31,18 @@ eq("a tab was tapped", home{ book = true, tab = true }, false)
 eq("KOReader exits", home{ book = true, exiting = true }, false)
 eq("asleep", home{ book = true, asleep = true }, false)
 
+-- KOReader saves the rotation of the screen (0 while the adhkar are open) as the one of the book.
+local screen_mode = 0
+local View = { onSaveSettings = function(self) self.document.configurable.rotation_mode = screen_mode end }
+View.__index = View
+local view = setmetatable({ document = { configurable = {} } }, View)
+local release = AdhkarScreen.holdBookRotation(view, 1)
+view:onSaveSettings()
+eq("book saved below the adhkar screen keeps landscape", view.document.configurable.rotation_mode, 1)
+release()
+screen_mode = 2
+view:onSaveSettings()
+eq("after the adhkar screen KOReader saves its own", view.document.configurable.rotation_mode, 2)
+
 print(fails == 0 and "all passed" or (fails .. " failed"))
 os.exit(fails == 0 and 0 or 1)

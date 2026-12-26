@@ -21,4 +21,16 @@ function AdhkarScreen.goesHome(o)
     return o.book and not (o.tab or o.exiting or o.asleep) and true or false
 end
 
+-- KOReader saves the rotation of the screen as the one of the book, also while the adhkar screen has turned it.
+-- Keeps mode, the rotation of the book, until the returned function runs. view: the ReaderView of the book.
+function AdhkarScreen.holdBookRotation(view, mode)
+    local own, orig = rawget(view, "onSaveSettings"), view.onSaveSettings
+    view.onSaveSettings = function(self, ...)
+        local ret = orig(self, ...)
+        self.document.configurable.rotation_mode = mode
+        return ret
+    end
+    return function() view.onSaveSettings = own end
+end
+
 return AdhkarScreen

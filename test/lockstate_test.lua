@@ -50,37 +50,11 @@ eq("hour passed: stale", LockState.stale(at(21, 13, 10), at(21, 14, 0), at(21, 1
 eq("Asr passed: stale", LockState.stale(at(21, 14, 10), at(21, 14, 19), at(21, 14, 19)), true)
 eq("clock set back: stale", LockState.stale(at(21, 13, 10), at(21, 13, 9), at(21, 14, 19)), true)
 
--- KOReader's wake-up task queue, first task first, as WakeupMgr keeps it.
-local function queue(tasks)
-    local q = { _task_queue = tasks or {}, unset = 0 }
-    function q:addTask(secs, cb)
-        table.insert(self._task_queue, { secs = secs, callback = cb })
-        table.sort(self._task_queue, function(a, b) return a.secs < b.secs end)
-    end
-    function q:removeTasks(_, cb)
-        for i = #self._task_queue, 1, -1 do
-            if self._task_queue[i].callback == cb then table.remove(self._task_queue, i) end
-        end
-    end
-    function q:unsetWakeupAlarm() self.unset = self.unset + 1 end
-    return q
-end
-local function ours() end
-local function poweroff() end
-local q = queue({ { secs = 259200, callback = poweroff } })
-LockState.arm(q, at(21, 13, 10), at(21, 14, 19), ours)
-LockState.arm(q, at(21, 13, 50), at(21, 14, 19), ours)
-eq("two sleeps: one task of ours", #q._task_queue, 2)
-eq("our task is first", q._task_queue[1].callback, ours)
-eq("seconds to the alarm", q._task_queue[1].secs, 600)
-LockState.disarm(q, ours)
-eq("unlock leaves the power off task", q._task_queue[1].callback, poweroff)
-eq("unlock removes ours", #q._task_queue, 1)
-eq("alarm stays for the power off task", q.unset, 0)
-q = queue()
-LockState.arm(q, at(21, 13, 10), at(21, 14, 19), ours)
-LockState.disarm(q, ours)
-eq("unlock with no other task: alarm off", q.unset, 1)
+-- Seconds for powerd's one wake-up alarm; other: the time of an alarm that KOReader set itself.
+eq("no other alarm: the full hour", LockState.wakeIn(at(21, 13, 10), at(21, 14, 19)), 3000)
+eq("power off in 3 days: still the full hour", LockState.wakeIn(at(21, 13, 10), at(21, 14, 19), at(24, 13, 10)), 3000)
+eq("KOReader's alarm comes first: leave it", LockState.wakeIn(at(21, 13, 10), at(21, 14, 19), at(21, 13, 30)), nil)
+eq("KOReader's alarm is in the past: ours", LockState.wakeIn(at(21, 13, 10), at(21, 14, 19), at(21, 13, 0)), 3000)
 
 print(fails == 0 and "all passed" or (fails .. " failed"))
 os.exit(fails == 0 and 0 or 1)
